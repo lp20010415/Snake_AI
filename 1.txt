@@ -1,0 +1,35 @@
+1. 5
+2. 保持不变   (没有说明数组里的数字代表什么，如果代表下一步要移动的方向的话，那就不是保持不变了)
+3. 输出3，因为change里的n是形参
+4. return x > 19 || x < 0 || y > 19 || y < 0 ? 1 : 0;
+5. 有可能会出现数组越界的情况
+
+
+REPLAY 299/300 Step:2015
+Before move State:1713 Length:60
+>Straight Q=0.0000 Space=1 Tail=NO SAFE
+ Left Q=-1.0000 Space=0 Tail=NO DANGER
+ Right Q=0.0000 Space=1939 Tail=YES SAFE
+ Reward: -0.01 Ended:NO
+
+REPLAY 300/300 Step:3251
+Before move State:2729 Length:95
+>Straight Q=0.0000 Space=0 Tail=NO SAFE
+ Left Q=-0.0000 Space=1904 Tail=NO DANGER
+ Right Q=0.0000 Space=2 Tail=YES SAFE
+ Reward: -10.00 Ended:YES
+
+换成".9g"测试的
+REPLAY 299/300 Step:2111
+Before move State:490 Length:69
+>Straight Q=0 Space=46 Tail=NO SAFE
+ Left Q=0 Space=1886 Tail=YES SAFE
+ Right Q=0 Space=46 Tail=NO SAFE
+ Reward: -0.01 Ended:NO
+
+REPLAY 299/300 Step:4389
+Before move State:194 Length:126
+>Straight Q=0 Space=276 Tail=NO SAFE
+ Left Q=0 Space=1599 Tail=YES SAFE
+ Right Q=0 Space=276 Tail=NO SAFE
+ Reward: -0.01 Ended:NO

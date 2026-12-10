@@ -1,0 +1,57 @@
+{
+	"backtrace" : 0,
+	"backtraceGraph" : 
+	{
+		"commands" : [],
+		"files" : 
+		[
+			"raylib-src/CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			}
+		]
+	},
+	"codemodelVersion" : 
+	{
+		"major" : 2,
+		"minor" : 10
+	},
+	"dependencies" : 
+	[
+		{
+			"id" : "glfw::@8d7eb6fd99ead5d46668"
+		},
+		{
+			"id" : "raylib::@73abd25ca9e2cdf4e897"
+		},
+		{
+			"id" : "ZERO_CHECK::@6890427a1f51a3e7e1df"
+		}
+	],
+	"folder" : 
+	{
+		"name" : "CMakePredefinedTargets"
+	},
+	"id" : "ALL_BUILD::@903e60af5ed92a5b44f7",
+	"isGeneratorProvided" : true,
+	"name" : "ALL_BUILD",
+	"orderDependencies" : 
+	[
+		{
+			"id" : "glfw::@8d7eb6fd99ead5d46668"
+		},
+		{
+			"id" : "raylib::@73abd25ca9e2cdf4e897"
+		}
+	],
+	"paths" : 
+	{
+		"build" : "raylib-src",
+		"source" : "raylib-src"
+	},
+	"sources" : [],
+	"type" : "UTILITY"
+}
