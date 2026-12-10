@@ -9,10 +9,21 @@
 #include <chrono>
 #include <iostream>
 #include <string>
+#include <array>
 
 const int cellSize = 20;
 const int windowWidth = 1000;     // 1000 / 20 = 50
 const int windowHeight = 800;     // 800 / 20 = 40
+
+constexpr int boardColumns = windowWidth / cellSize;
+constexpr int boardRows = windowHeight / cellSize;
+constexpr int boardCells = boardColumns * boardRows;
+
+constexpr int observationChannels = 6;
+constexpr int observationSize = observationChannels * boardCells;
+
+using Observation = std::array<float, observationSize>;
+
 const int stateCount = 72 * 8 * 8;    // 576种状态
 int updateCount[stateCount][3] = {};
 
@@ -35,6 +46,49 @@ struct GameState {
     bool turned;
     bool gameOver;
 };
+
+Observation makeObservation(const GameState& game) {
+    Observation observation{};
+
+    // 一维数组存二维数组的坐标，这里是获取二维的坐标
+    auto index = [](int channel, int x, int y) {
+        return channel * boardCells + y * boardColumns + x;
+    };
+
+    for (int i = 0; i < game.length; i++) {
+        int x = game.snake[i].x / cellSize;
+        int y = game.snake[i].y / cellSize;
+
+        if (game.snake[i].x < 0 || game.snake[i].y < 0 || x >= boardColumns || y >= boardRows) {
+            continue;
+        }
+
+        if (i == 0) {
+            observation[index(0, x, y)] = 1.0f;
+        } else {
+            observation[index(1, x, y)] = static_cast<float>(game.length - i) / game.length;
+        }
+    }
+
+    int foodX = game.food.x / cellSize;
+    int foodY = game.food.y / cellSize;
+
+    observation[index(2, foodX, foodY)] = 1.0f;
+
+    float directionX = static_cast<float>(game.dx) / cellSize;
+    float directionY = static_cast<float>(game.dy) / cellSize;
+    float lengthRatio = static_cast<float>(game.length) / boardCells;
+
+    for (int y = 0; y < boardRows; y++) {
+        for (int x = 0; x < boardColumns; x++) {
+            observation[index(3, x, y)] = directionX;
+            observation[index(4, x, y)] = directionY;
+            observation[index(5, x, y)] = lengthRatio;
+        }
+    }
+
+    return observation;
+}
 
 enum class Action {
     Straight = 0,
@@ -478,6 +532,40 @@ bool loadQTable(float qTable[][3]) {
     return true;
 }
 
+int straightClearance(const GameState& game, Action action) {
+    GameState next = game;
+    applyAction(next, action);
+
+    Point position = game.snake[0];
+    int count = 0;
+
+    while (true)
+    {
+        position.x += next.dx;
+        position.y += next.dy;
+
+        if (isOutSide(position)) {
+            return count;
+        }
+
+        bool blocked = false;
+
+        for (int i = 1; i < game.length; i++) {
+            if (position.x == game.snake[i].x && position.y == game.snake[i].y) {
+                blocked = true;
+                break;
+            }
+        }
+
+        if (blocked) {
+            return count;
+        }
+
+        count += 1;
+    }
+    
+}
+
 void copyReplay(const ReplayFrame& frame,
                 int index, int total) {
     std::ostringstream text;
@@ -488,6 +576,16 @@ void copyReplay(const ReplayFrame& frame,
 
     text << "Before move State:" << frame.state
          << " Length:" << frame.before.length << '\n';
+
+    text << "Head=("
+         << frame.before.snake[0].x << ","
+         << frame.before.snake[0].y << ")"
+         << " Direction=("
+         << frame.before.dx << ","
+         << frame.before.dy << ")"
+         << " Food=("
+         << frame.before.food.x << ","
+         << frame.before.food.y << ")\n";
 
     const char* names[3] = {
         "Straight", "Left", "Right"
@@ -507,6 +605,7 @@ void copyReplay(const ReplayFrame& frame,
              << (canReachTail(frame.before, action) ? "YES" : "NO")
              << " "
              << (isDanger(frame.before, action) ? "DANGER" : "SAFE")
+             << " Clear=" << straightClearance(frame.before, action)
              << '\n';
     }
 
@@ -545,12 +644,13 @@ void drawReplay(const ReplayFrame& frame, int index, int total) {
 
     for (int a = 0; a < 3; a++) {
         Action action = static_cast<Action>(a);
+        int clear = straightClearance(scene, action);
 
         int space = reachableSpace(scene, action);
         bool danger = isDanger(scene, action);
         bool tailConnected = canReachTail(scene, action);
 
-        int y = 75 + a * 45;
+        int y = 75 + a * 65;
         Color color = a == selected ? BLUE : DARKGRAY;
 
         DrawText(
@@ -567,23 +667,28 @@ void drawReplay(const ReplayFrame& frame, int index, int total) {
                     danger ? "DANGER" : "SAFE"),
             panelX + 25, y + 20, 18, color
         );
+
+        DrawText(
+            TextFormat("Clear=%d cells", clear),
+            panelX + 25, y + 40, 18, color
+        );
     }
 
 
     DrawText(
         TextFormat("Reward: %.2f  Ended: %s",
                    frame.reward, frame.done ? "YES" : "NO"),
-        panelX + 10, 220, 18, BLACK
+        panelX + 10, 280, 18, BLACK
     );
 
     DrawText(
         "Orange box: target of selected action",
-        panelX + 10, 245, 18, ORANGE
+        panelX + 10, 305, 18, ORANGE
     );
 
     DrawText(
         "Left/Right: browse | R: exit replay",
-        panelX + 10, 275, 18, DARKGRAY
+        panelX + 10, 335, 18, DARKGRAY
     );
 
     EndDrawing();
@@ -715,7 +820,73 @@ int runHeadlessTraining(int durationSeconds) {
     return 0;
 }
 
+void sendObservation(const GameState& game, float reward) {
+    Observation observation = makeObservation(game);
+
+    std::cout << std::setprecision(9)
+              << reward << ' '
+              << (game.gameOver ? 1: 0);
+    
+    for (float value : observation) {
+        std::cout << ' ' << value;
+    }
+
+    std::cout << '\n' << std::flush;
+}
+
+int runEnviroment() {
+    SetTraceLogLevel(LOG_NONE);
+    SetRandomSeed(12345);
+
+    GameState game{};
+    bool initialized = false;
+
+    std::string command;
+
+    while (std::cin >> command) {
+        if (command == "reset") {
+            resetGame(game);
+            initialized = true;
+
+            sendObservation(game, 0.0f);
+        } else if (command == "step") {
+            int actionId;
+
+            if (!(std::cin >> actionId)) {
+                return 1;
+            }
+
+            if (!initialized || game.gameOver) {
+                std::cout << "ERROR reset required\n"
+                          << std::flush;
+                continue;
+            }
+
+            if (actionId < 0 || actionId > 2) {
+                std::cout << "ERROR invalid action\n"
+                          << std::flush;
+                continue;
+            }
+
+            applyAction(game, static_cast<Action>(actionId));
+
+            float reward = stepGame(game);
+            sendObservation(game, reward);
+        } else if (command == "quit") {
+            return 0;
+        } else {
+            std::cout << "ERROR unknown command\n"
+                      << std::flush;
+        }
+    }
+
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
+    if (argc >= 2 && std::string(argv[1]) == "--env") {
+        return runEnviroment();
+    }
     if (argc >= 2 && std::string(argv[1]) == "--train") {
         int seconds = 60;
 
@@ -772,6 +943,29 @@ int main(int argc, char* argv[]) {
     SetTargetFPS(60);
 
     resetGame(game);
+    Observation observation = makeObservation(game);
+
+    int headCount = 0;
+    int bodyCount = 0;
+    int foodCount = 0;
+
+    for (int i = 0; i < boardCells; i++) {
+        if (observation[i] > 0.0f) {
+            headCount += 1;
+        }
+        if (observation[boardCells + i] > 0.0f) {
+            bodyCount += 1;
+        }
+        if (observation[2 * boardCells + i] > 0.0f) {
+            foodCount += 1;
+        }
+    }
+    std::cout
+    << "Observation values: " << observation.size()
+    << "\nHead cells: " << headCount
+    << "\nBody cells: " << bodyCount
+    << "\nFood cells: " << foodCount
+    << '\n';
 
     int stepsPerFrame = 1; 
     bool paused = false;

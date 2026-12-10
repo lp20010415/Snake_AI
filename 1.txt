@@ -33,3 +33,53 @@ Before move State:194 Length:126
  Left Q=0 Space=1599 Tail=YES SAFE
  Right Q=0 Space=276 Tail=NO SAFE
  Reward: -0.01 Ended:NO
+
+
+此时食物在蛇的右上方，但其选择了前进
+REPLAY 267/300 Step:6951
+Before move State:391 Length:168
+>Straight Q=6.55357456 Updates=30 Space=1798 Tail=YES SAFE
+ Left Q=6.06540966 Updates=0 Space=1798 Tail=YES SAFE
+ Right Q=5.47189188 Updates=0 Space=1798 Tail=YES SAFE
+Reward:-0.00999999978 Ended:NO
+而下一步它也没有选择左转，这里是其最后咬自己的因
+REPLAY 268/300 Step:6952
+Before move State:2729 Length:168
+ Straight Q=0 Updates=0 Space=0 Tail=NO DANGER
+ Left Q=-0.00100000005 Updates=0 Space=1728 Tail=NO SAFE
+>Right Q=0.558978438 Updates=0 Space=70 Tail=YES SAFE
+Reward:-0.00999999978 Ended:NO
+
+第二条蛇，和上面的局面一样，食物在其斜右上方
+REPLAY 292/300 Step:2867
+Before move State:391 Length:91
+>Straight Q=6.55357456 Updates=30 Space=1908 Tail=YES SAFE
+ Left Q=6.06540966 Updates=0 Space=1908 Tail=YES SAFE
+ Right Q=5.47189188 Updates=0 Space=1908 Tail=YES SAFE
+Reward:-0.00999999978 Ended:NO
+
+REPLAY 293/300 Step:2868
+Before move State:2729 Length:91
+ Straight Q=0 Updates=0 Space=0 Tail=NO DANGER
+ Left Q=-0.00100000005 Updates=0 Space=1834 Tail=NO SAFE
+>Right Q=0.558978438 Updates=0 Space=75 Tail=YES SAFE
+Reward:-0.00999999978 Ended:NO
+
+
+食物在其左斜上方，但是其选择了右转，此时已经闭环状态
+REPLAY 287/300 Step:3142
+Before move State:2729 Length:82
+Head=(340,320) Direction=(0,20) Food=(720,760)
+ Straight Q=0 Updates=0 Space=0 Tail=NO DANGER Clear=0
+ Left Q=-0.00100000005 Updates=0 Space=1873 Tail=NO SAFE Clear=32
+>Right Q=0.744923592 Updates=0 Space=44 Tail=YES SAFE Clear=7
+Reward:-0.00999999978 Ended:NO
+
+该蛇的食物就在其左转的正前方，但是其之后的每一步都没往食物的位置去(除了下一步的左转)
+REPLAY 1/300 Step:4708
+Before move State:2674 Length:104
+Head=(280,780) Direction=(0,20) Food=(100,780)
+ Straight Q=-2.71000004 Updates=0 Space=0 Tail=NO DANGER Clear=0
+ Left Q=-0.00280500017 Updates=0 Space=4 Tail=YES SAFE Clear=2
+>Right Q=4.48735952 Updates=0 Space=1893 Tail=NO SAFE Clear=14
+Reward:-0.00999999978 Ended:NO
