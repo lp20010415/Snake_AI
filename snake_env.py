@@ -38,8 +38,13 @@ class SnakeEnv:
 
         return observation, reward, terminated
 
-    def reset(self):
-        observation, _, _ = self._request("reset")
+    def reset(self, seed=None):
+        if seed is None:
+            command = "reset"
+        else:
+            command = f"reset_random {seed}"
+            
+        observation, _, _ = self._request(command)
         return observation
 
     def step(self, action):
@@ -55,7 +60,10 @@ class SnakeEnv:
             except (BrokenPipeError, OSError):
                 pass
             finally:
-                self.process.stdin.close()
+                try:
+                    self.process.stdin.close()
+                except OSError:
+                    pass
 
             try:
                 self.process.wait(timeout=3)

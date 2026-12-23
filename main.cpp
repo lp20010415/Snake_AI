@@ -849,6 +849,20 @@ int runEnviroment() {
             initialized = true;
 
             sendObservation(game, 0.0f);
+        } else if (command == "reset_random") {
+            unsigned int seed;
+
+            if (!(std::cin >> seed)) {
+                return 1;
+            }
+
+            SetRandomSeed(seed);
+
+            resetGame(game);
+            spawnFood(game.food, game.snake, game.length);
+
+            initialized = true;
+            sendObservation(game, 0.0f);
         } else if (command == "step") {
             int actionId;
 

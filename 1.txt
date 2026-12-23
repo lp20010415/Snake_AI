@@ -83,3 +83,9 @@ Head=(280,780) Direction=(0,20) Food=(100,780)
  Left Q=-0.00280500017 Updates=0 Space=4 Tail=YES SAFE Clear=2
 >Right Q=4.48735952 Updates=0 Space=1893 Tail=NO SAFE Clear=14
 Reward:-0.00999999978 Ended:NO
+
+
+
+前面数据不行可能是没有build导致的(如果你没有帮忙build的话)
+下面的数据是确认build后的
+
