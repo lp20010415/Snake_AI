@@ -5,7 +5,7 @@ import random
 import torch
 
 from dqn import update_batch
-from q_network import QNetwork
+from q_network import QNetwork, CompactQNetwork
 from replay_buffer import ReplayBuffer
 from snake_env import SnakeEnv
 
@@ -35,14 +35,21 @@ def food_potential(observation, scale):
     return -scale * distance / (rows + cols - 2)
 
 
-def train(executable, total_steps, output, gamma, shaping_scale=0.0):
+def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weights=None, epsilon_start=1.0, compact=False):
     random.seed(12345)
     torch.manual_seed(12345)
     env_rng = random.Random(12345)
+    mirror_rng = random.Random(54321)
 
     device = torch.device("cpu")
-    policy_net = QNetwork().to(device)
-    target_net = QNetwork().to(device)
+    network_type = CompactQNetwork if compact else QNetwork
+    policy_net = network_type().to(device)
+
+    if init_weights is not None:
+        weights = torch.load(init_weights, map_location=device, weights_only=True)
+        policy_net.load_state_dict(weights)
+
+    target_net = network_type().to(device)
     target_net.load_state_dict(policy_net.state_dict())
     target_net.eval()
 
@@ -61,6 +68,8 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0):
     episodes = 0
     updates = 0
     foods_seen = 0
+    food_collected = [0, 0, 0]
+    food_sampled = [0, 0, 0]
     last_loss = None
 
     env = SnakeEnv(executable)
@@ -69,13 +78,15 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0):
 
         for step in range(1, total_steps + 1):
             progress = max(0, step - warmup_steps) / 20000
-            epsilon = max(0.05, 1.0 - 0.95 * progress)
+            epsilon = max(0.05, epsilon_start - (epsilon_start - 0.05) * progress)
+            # epsilon = epsilon_start
 
             action = choose_action(policy_net, observation, epsilon, device)
             next_observation, reward, terminated = env.step(action)
 
             if reward > 0:
                 foods_seen += 1
+                food_collected[action] += 1
 
             training_reward = reward
 
@@ -96,6 +107,12 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0):
 
             if len(buffer) >= warmup_steps and step % train_every == 0:
                 batch = buffer.sample(batch_size)
+                
+                for transition in batch:
+                  # 进食给 +10，当前这组奖励塑形参数下可用 > 5 识别
+                  if transition.reward > 5:
+                      food_sampled[transition.action] += 1
+                
                 last_loss = update_batch(policy_net, target_net, optimizer, batch, gamma=gamma)
                 updates += 1
 
@@ -120,6 +137,7 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0):
                 print(
                     f"steps={step} updates={updates} episodes={episodes} "
                     f"epsilon={epsilon:.3f} loss={loss} avg_return={avg} foods_seen={foods_seen}",
+                    f" food_collected={food_collected} food_sampled={food_sampled}",
                     flush=True,
                 )
 
@@ -135,10 +153,21 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--gamma", type=float, default=0.95)
     parser.add_argument("--shaping-scale", type=float, default=0.0)
+    parser.add_argument("--init-weights")
+    parser.add_argument("--epsilon-start", type=float, default=1.0)
+    parser.add_argument("--compact", action="store_true")
     parser.add_argument("--output", default="snake_dqn_first.pt")
     args = parser.parse_args()
 
     if args.steps < 256:
         parser.error("--steps must be at least 256 to perform an update")
 
-    train(args.executable, args.steps, args.output, args.gamma, args.shaping_scale)
+    if not 0.05 <= args.epsilon_start <= 1.0:
+        parser.error("--epsilon-start must be between 0.05 and 1.0")
+
+    train(
+        args.executable, args.steps, args.output, args.gamma, args.shaping_scale,
+        init_weights=args.init_weights,
+        epsilon_start=args.epsilon_start,
+        compact=args.compact
+    )

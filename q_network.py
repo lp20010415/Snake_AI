@@ -20,14 +20,73 @@ class QNetwork(nn.Module):
             feature_count = self.features(example).shape[1]
 
         self.head = nn.Sequential(
-            nn.Linear(feature_count, 128),
+            nn.Linear(feature_count + 2, 128),
             nn.ReLU(),
             nn.Linear(128, 3)
         )
 
+    def relative_food(self, observation):
+        _, _, rows, cols = observation.shape
+
+        head = observation[:, 0].flatten(1).argmax(dim=1)
+        food = observation[:, 2].flatten(1).argmax(dim=1)
+        delta_x = food % cols - head % cols
+        delta_y = food // cols - head // cols
+
+        dx = observation[:, 3, 0, 0]
+        dy = observation[:, 4, 0, 0]
+
+        forward = delta_x * dx + delta_y * dy
+        right = delta_x * dy - delta_y * dx
+        scale = max(rows - 1, cols - 1)
+
+        return torch.stack([forward, right], dim=1) / scale
+
     def forward(self, observation):
         features = self.features(observation)
-        return self.head(features)
+        relative = self.relative_food(observation)
+        return self.head(torch.cat([features, relative], dim=1))
+
+
+class CompactQNetwork(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = nn.Sequential(
+            nn.Linear(5, 64), nn.ReLU(),
+            nn.Linear(64, 64), nn.ReLU(),
+            nn.Linear(64, 3),
+        )
+
+    def encode(self, observation):
+        _, _, rows, cols = observation.shape
+        head = observation[:, 0].flatten(1).argmax(1)
+        food = observation[:, 2].flatten(1).argmax(1)
+        head_y, head_x = head // cols, head % cols
+        food_y, food_x = food // cols, food % cols
+        dx = observation[:, 3, 0, 0].long()
+        dy = observation[:, 4, 0, 0].long()
+
+        delta_x, delta_y = food_x - head_x, food_y - head_y
+        forward = delta_x * dx + delta_y * dy
+        right = -delta_x * dy + delta_y * dx
+
+        # 三列依次是直走、左转、右转后，蛇头将到达的格子。
+        next_x = head_x[:, None] + torch.stack((dx, dy, -dy), dim=1)
+        next_y = head_y[:, None] + torch.stack((dy, -dx, dx), dim=1)
+        wall = (next_x < 0) | (next_x >= cols) | (next_y < 0) | (next_y >= rows)
+
+        body = observation[:, 1].flatten(1)
+        # 身体通道里，尾格是最小的正值。走进旧尾格是合法的。
+        tail_value = body.masked_fill(body <= 0, torch.inf).amin(1, keepdim=True)
+        next_index = next_y.clamp(0, rows - 1) * cols + next_x.clamp(0, cols - 1)
+        body_hit = body.gather(1, next_index) > tail_value
+        danger = wall | body_hit
+
+        food_relative = torch.stack((forward, right), dim=1) / max(rows - 1, cols - 1)
+        return torch.cat((food_relative, danger.to(observation.dtype)), dim=1)
+
+    def forward(self, observation):
+        return self.layers(self.encode(observation))
 
 
 if __name__ == "__main__":

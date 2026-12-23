@@ -2,6 +2,7 @@
 .vscode/
 build-msvc-check/
 build-vscode/
+build-dqn-msvc/
 cmake-build-debug/
 cmake-build-debug-mingw/
 cmake-build-debug-mingw64/

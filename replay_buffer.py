@@ -1,5 +1,5 @@
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import random
 
 import numpy as np
@@ -12,6 +12,21 @@ class Transition:
     next_observation: np.ndarray
     terminated: bool
 
+def mirror_observation(observation):
+    # 形状为 (通道, 行, 列)，沿列翻转
+    mirrored = observation[:, :, ::-1].copy()
+    mirrored[3] *= -1  # 第 3 通道是水平朝向
+    return mirrored
+
+
+def mirror_transition(transition):
+    return replace(
+        transition,
+        observation=mirror_observation(transition.observation),
+        action=(0, 2, 1)[transition.action],
+        next_observation=mirror_observation(transition.next_observation),
+    )
+
 class ReplayBuffer:
     def __init__(self, capacity=1000):
         self.memory = deque(maxlen=capacity)
@@ -23,6 +38,7 @@ class ReplayBuffer:
         terminated=bool(terminated))
 
         self.memory.append(transition)
+        return transition
 
     def sample(self, batch_size):
         if batch_size > len(self.memory):
