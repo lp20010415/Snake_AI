@@ -4,10 +4,13 @@ from pathlib import Path
 class SnakeEnv:
     obvervation_size = 6 * 40 * 50
 
-    def __init__(self, executable, compact=False, lookahead=False):
+    def __init__(self, executable, compact=False, lookahead=False, lookahead5=False):
         executable = Path(executable).resolve()
 
-        if lookahead:
+        if lookahead5:
+            self.obvervation_size = 8
+            mode = "--env-lookahead5"
+        elif lookahead:
             self.obvervation_size = 8
             mode = "--env-lookahead"
         elif compact:

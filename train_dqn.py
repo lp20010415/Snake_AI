@@ -57,7 +57,7 @@ def shaped_reward(observation, next_observation, reward,
 
 
 def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weights=None, epsilon_start=1.0, compact=False, n_step=1, dyna=False,
-          dyna_food=False, lookahead=False):
+          dyna_food=False, lookahead=False, lookahead5=False, save_every=0):
     random.seed(12345)
     torch.manual_seed(12345)
     env_rng = random.Random(12345)
@@ -100,7 +100,7 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weight
     food_sampled = [0, 0, 0]
     last_loss = None
 
-    env = SnakeEnv(executable, compact=compact, lookahead=lookahead)
+    env = SnakeEnv(executable, compact=compact, lookahead=lookahead, lookahead5=lookahead5)
     try:
         observation = env.reset(seed=env_rng.randrange(2**32))
 
@@ -204,11 +204,12 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weight
                     flush=True,
                 )
 
-            if dyna and step in (20_000, 30_000, 60_000, 90_000):
+            periodic = save_every > 0 and step % save_every == 0
+            legacy_dyna = dyna and step in (20_000, 30_000, 60_000, 90_000)
+            if step < total_steps and (periodic or legacy_dyna):
                 path = Path(output)
                 checkpoint = path.with_name(f"{path.stem}_{step}{path.suffix}")
                 torch.save(policy_net.state_dict(), checkpoint)
-
     finally:
         env.close()
 
@@ -229,6 +230,8 @@ if __name__ == "__main__":
     parser.add_argument("--dyna", action="store_true")
     parser.add_argument("--dyna-food", action="store_true")
     parser.add_argument("--lookahead", action="store_true")
+    parser.add_argument("--lookahead5", action="store_true")
+    parser.add_argument("--save-every", type=int, default=0)
 
     args = parser.parse_args()
 
@@ -247,6 +250,12 @@ if __name__ == "__main__":
     if args.dyna_food and not args.dyna:
         parser.error("--dyna-food requires --dyna")
 
+    if not (args.compact and args.lookahead) and args.lookahead5:
+        parser.error("--lookahead5 requires --compact and --lookahead")
+
+    if args.save_every < 0:
+        parser.error("--save-every must be non-negative")
+
     train(
         args.executable, args.steps, args.output, args.gamma, args.shaping_scale,
         init_weights=args.init_weights,
@@ -255,5 +264,7 @@ if __name__ == "__main__":
         n_step=args.n_step,
         dyna=args.dyna,
         dyna_food=args.dyna_food,
-        lookahead=args.lookahead
+        lookahead=args.lookahead,
+        lookahead5=args.lookahead5,
+        save_every=args.save_every,
     )

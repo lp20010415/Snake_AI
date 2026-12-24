@@ -882,7 +882,29 @@ std::array<float, 5> makeCompactObservation(const GameState& game) {
     };
 }
 
-void sendObservation(const GameState& game, float reward, bool compact = false, bool lookahead = false) {
+bool canSurvive(const GameState& game, Action action, int steps) {
+    if (game.gameOver || isDanger(game, action)) {
+        return false;
+    }
+
+    GameState next = game;
+    applyAction(next, action);
+    moveSnake(next.snake, next.length, next.dx, next.dy);
+
+    if (steps == 1 ||
+        (next.snake[0].x == next.food.x && next.snake[0].y == next.food.y)) {
+        return true;
+    }
+
+    for (Action candidate : {Action::Straight, Action::TurnLeft, Action::TurnRight}) {
+        if (canSurvive(next, candidate, steps - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void sendObservation(const GameState& game, float reward, bool compact = false, int lookaheadDepth = 0) {
     std::cout << std::setprecision(9)
               << reward << ' '
               << (game.gameOver ? 1 : 0);
@@ -891,9 +913,13 @@ void sendObservation(const GameState& game, float reward, bool compact = false, 
         for (float value : makeCompactObservation(game)) {
             std::cout << ' ' << value;
         }
-        if (lookahead) {
+        if (lookaheadDepth > 0) {
             for (Action action : {Action::Straight, Action::TurnLeft, Action::TurnRight}) {
-                std::cout << ' ' << static_cast<int>(leadsToDeadEnd(game, action));
+                bool deadEnd = lookaheadDepth == 2
+                    ? leadsToDeadEnd(game, action)
+                    : !game.gameOver && !isDanger(game, action) &&
+                      !canSurvive(game, action, lookaheadDepth);
+                std::cout << ' ' << static_cast<int>(deadEnd);
             }
         }
     } else {
@@ -905,7 +931,7 @@ void sendObservation(const GameState& game, float reward, bool compact = false, 
     std::cout << '\n' << std::flush;
 }
 
-int runEnviroment(bool compact = false, bool lookahead = false) {
+int runEnviroment(bool compact = false, int lookaheadDepth = 0) {
     SetTraceLogLevel(LOG_NONE);
     SetRandomSeed(12345);
     std::mt19937 simulationRng(54321u);
@@ -920,7 +946,7 @@ int runEnviroment(bool compact = false, bool lookahead = false) {
             resetGame(game);
             initialized = true;
 
-            sendObservation(game, 0.0f, compact, lookahead);
+            sendObservation(game, 0.0f, compact, lookaheadDepth);
         } else if (command == "reset_random") {
             unsigned int seed;
 
@@ -934,7 +960,7 @@ int runEnviroment(bool compact = false, bool lookahead = false) {
             spawnFood(game.food, game.snake, game.length);
 
             initialized = true;
-            sendObservation(game, 0.0f, compact, lookahead);
+            sendObservation(game, 0.0f, compact, lookaheadDepth);
         }else if (command == "peek") {
             int actionId;
 
@@ -967,7 +993,7 @@ int runEnviroment(bool compact = false, bool lookahead = false) {
 
             // float reward = stepGame(next);
 
-            sendObservation(next, reward, compact, lookahead);
+            sendObservation(next, reward, compact, lookaheadDepth);
         } else if (command == "step") {
             int actionId;
 
@@ -990,7 +1016,7 @@ int runEnviroment(bool compact = false, bool lookahead = false) {
             applyAction(game, static_cast<Action>(actionId));
 
             float reward = stepGame(game);
-            sendObservation(game, reward, compact, lookahead);
+            sendObservation(game, reward, compact, lookaheadDepth);
         } else if (command == "quit") {
             return 0;
         } else {
@@ -1028,7 +1054,10 @@ int main(int argc, char* argv[]) {
         return runEnviroment(true);
     }
     if (argc >= 2 && std::string(argv[1]) == "--env-lookahead") {
-        return runEnviroment(true, true);
+        return runEnviroment(true, 2);
+    }
+    if (argc >= 2 && std::string(argv[1]) == "--env-lookahead5") {
+        return runEnviroment(true, 5);
     }
 
     GameState game{};
