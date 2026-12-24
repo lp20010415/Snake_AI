@@ -1,5 +1,6 @@
 import torch
 from torch import nn
+from snake_features import count_next_safe_moves
 
 class QNetwork(nn.Module):
     def __init__(self):
@@ -49,10 +50,12 @@ class QNetwork(nn.Module):
 
 
 class CompactQNetwork(nn.Module):
-    def __init__(self):
+    def __init__(self, input_size = 5):
         super().__init__()
+        self.input_size = input_size
+
         self.layers = nn.Sequential(
-            nn.Linear(5, 64), nn.ReLU(),
+            nn.Linear(input_size, 64), nn.ReLU(),
             nn.Linear(64, 64), nn.ReLU(),
             nn.Linear(64, 3),
         )
@@ -86,7 +89,20 @@ class CompactQNetwork(nn.Module):
         return torch.cat((food_relative, danger.to(observation.dtype)), dim=1)
 
     def forward(self, observation):
-        return self.layers(self.encode(observation))
+        if observation.ndim == 2:
+            return self.layers(observation)
+
+        features = self.encode(observation)
+
+        if self.input_size == 8:
+            boards = observation.detach().cpu().numpy()
+            dead_ends = [
+                [float(value == "0") for value in count_next_safe_moves(board)]
+                for board in boards
+            ]
+            features = torch.cat((features, features.new_tensor(dead_ends)), dim=1)
+        
+        return self.layers(features)
 
 
 if __name__ == "__main__":

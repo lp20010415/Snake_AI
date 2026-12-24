@@ -6,9 +6,9 @@ from q_network import QNetwork, CompactQNetwork
 from snake_env import SnakeEnv
 
 
-def evaluate(executable, weights, episodes, compact=False):
-    network_type = CompactQNetwork if compact else QNetwork
-    network = network_type()
+def evaluate(executable, weights, episodes, compact=False, lookahead=False):
+    
+    network = CompactQNetwork(8 if lookahead else 5) if compact else QNetwork()
     network.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
     network.eval()
 
@@ -72,7 +72,11 @@ if __name__ == "__main__":
     parser.add_argument("weights")
     parser.add_argument("--episodes", type=int, default=5)
     parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--lookahead", action="store_true")
+
     args = parser.parse_args()
     if args.episodes < 1:
         parser.error("--episodes must be at least 1")
-    evaluate(args.executable, args.weights, args.episodes, compact=args.compact)
+
+    evaluate(args.executable, args.weights, args.episodes, compact=args.compact,
+             lookahead=args.lookahead)

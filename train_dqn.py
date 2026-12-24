@@ -1,12 +1,13 @@
 import argparse
 from collections import deque
 import random
+from pathlib import Path
 
 import torch
 
 from dqn import update_batch
 from q_network import QNetwork, CompactQNetwork
-from replay_buffer import ReplayBuffer
+from replay_buffer import ReplayBuffer, NStepAccumulator
 from snake_env import SnakeEnv
 
 
@@ -14,13 +15,22 @@ def choose_action(policy_net, observation, epsilon, device):
     if random.random() < epsilon:
         return random.randrange(3)
 
-    x = torch.as_tensor(observation, dtype=torch.float32, device=device).reshape(1, 6, 40, 50)
+    x = torch.as_tensor(observation, dtype=torch.float32, device=device)
+
+    if len(observation) in (5, 8):
+        x = x.reshape(1, len(observation))
+    else:
+        x = x.reshape(1, 6, 40, 50)
 
     with torch.no_grad():
         return policy_net(x).argmax(dim=1).item()
 
 
 def food_potential(observation, scale):
+    if len(observation) in (5, 8):
+        distance = round((abs(observation[0]) + abs(observation[1])) * 49)
+        return -scale * distance / 88
+
     rows, cols = 40, 50
     cells = rows * cols
 
@@ -35,26 +45,44 @@ def food_potential(observation, scale):
     return -scale * distance / (rows + cols - 2)
 
 
-def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weights=None, epsilon_start=1.0, compact=False):
+def shaped_reward(observation, next_observation, reward,
+                  terminated, gamma, scale):
+    if scale <= 0.0:
+        return reward
+
+    current_phi = food_potential(observation, scale)
+    next_phi = 0.0 if terminated else food_potential(next_observation, scale)
+
+    return reward + gamma * next_phi - current_phi
+
+
+def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weights=None, epsilon_start=1.0, compact=False, n_step=1, dyna=False,
+          dyna_food=False, lookahead=False):
     random.seed(12345)
     torch.manual_seed(12345)
     env_rng = random.Random(12345)
     mirror_rng = random.Random(54321)
 
     device = torch.device("cpu")
-    network_type = CompactQNetwork if compact else QNetwork
-    policy_net = network_type().to(device)
+    input_size = 8 if lookahead else 5
+    observation_shape = (input_size,) if compact else (6, 40, 50)
+    policy_net = (CompactQNetwork(input_size) if compact else QNetwork).to(device)
 
     if init_weights is not None:
         weights = torch.load(init_weights, map_location=device, weights_only=True)
         policy_net.load_state_dict(weights)
 
-    target_net = network_type().to(device)
+    target_net = (CompactQNetwork(input_size) if compact else QNetwork()).to(device)
     target_net.load_state_dict(policy_net.state_dict())
     target_net.eval()
 
     optimizer = torch.optim.Adam(policy_net.parameters(), lr=0.0001)
-    buffer = ReplayBuffer(capacity=1000)
+    buffer = ReplayBuffer(capacity=1000, observation_shape=observation_shape)
+    model_buffer = (
+        ReplayBuffer(capacity=1000, observation_shape=observation_shape)
+        if dyna else None
+    )
+    accumulator = NStepAccumulator(buffer, n_step, gamma)
 
     warmup_steps = 256
     batch_size = 32
@@ -72,7 +100,7 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weight
     food_sampled = [0, 0, 0]
     last_loss = None
 
-    env = SnakeEnv(executable)
+    env = SnakeEnv(executable, compact=compact, lookahead=lookahead)
     try:
         observation = env.reset(seed=env_rng.randrange(2**32))
 
@@ -82,31 +110,66 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weight
             # epsilon = epsilon_start
 
             action = choose_action(policy_net, observation, epsilon, device)
+            if model_buffer is not None:
+                for alternative in range(3):
+                    if alternative == action:
+                        continue
+
+                    result = env.peek(alternative)
+                    if result is None:
+                        continue
+
+                    predicted_obs, predicted_reward, predicted_done = result
+
+                    if predicted_reward > 0 and not dyna_food:
+                        continue
+
+                    model_buffer.add(
+                        observation,
+                        alternative,
+                        shaped_reward(
+                            observation, predicted_obs, predicted_reward,
+                            predicted_done, gamma, shaping_scale,
+                        ),
+                        predicted_obs,
+                        predicted_done,
+                        steps=1,
+                    )
             next_observation, reward, terminated = env.step(action)
 
             if reward > 0:
                 foods_seen += 1
                 food_collected[action] += 1
 
-            training_reward = reward
+            # training_reward = reward
 
-            if shaping_scale > 0.0:
-                current_phi = food_potential(observation, shaping_scale)
-                next_phi = (
-                    0.0 if terminated
-                    else food_potential(next_observation, shaping_scale)
-                )
-                training_reward += gamma * next_phi - current_phi
-
-            buffer.add(
-                observation, action, training_reward, next_observation, terminated
+            # if shaping_scale > 0.0:
+            #     current_phi = food_potential(observation, shaping_scale)
+            #     next_phi = (
+            #         0.0 if terminated
+            #         else food_potential(next_observation, shaping_scale)
+            #     )
+            #     training_reward += gamma * next_phi - current_phi
+            training_reward = shaped_reward(
+                observation, next_observation, reward,
+                terminated, gamma, shaping_scale,
             )
+
+            episode_end = (terminated or episode_steps + 1 >= max_episode_steps or step == total_steps)
+            accumulator.add(observation, action, training_reward, next_observation, terminated, episode_end=episode_end)
 
             episode_return += reward
             episode_steps += 1
 
             if len(buffer) >= warmup_steps and step % train_every == 0:
-                batch = buffer.sample(batch_size)
+                model_count = (
+                    8 if model_buffer is not None and len(model_buffer) >= 8 else 0
+                )
+
+                batch = buffer.sample(batch_size - model_count)
+
+                if model_count:
+                    batch.extend(model_buffer.sample(model_count))
                 
                 for transition in batch:
                   # 进食给 +10，当前这组奖励塑形参数下可用 > 5 识别
@@ -141,6 +204,11 @@ def train(executable, total_steps, output, gamma, shaping_scale=0.0, init_weight
                     flush=True,
                 )
 
+            if dyna and step in (20_000, 30_000, 60_000, 90_000):
+                path = Path(output)
+                checkpoint = path.with_name(f"{path.stem}_{step}{path.suffix}")
+                torch.save(policy_net.state_dict(), checkpoint)
+
     finally:
         env.close()
 
@@ -156,7 +224,12 @@ if __name__ == "__main__":
     parser.add_argument("--init-weights")
     parser.add_argument("--epsilon-start", type=float, default=1.0)
     parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--n-step", type=int, default=1)
     parser.add_argument("--output", default="snake_dqn_first.pt")
+    parser.add_argument("--dyna", action="store_true")
+    parser.add_argument("--dyna-food", action="store_true")
+    parser.add_argument("--lookahead", action="store_true")
+
     args = parser.parse_args()
 
     if args.steps < 256:
@@ -165,9 +238,22 @@ if __name__ == "__main__":
     if not 0.05 <= args.epsilon_start <= 1.0:
         parser.error("--epsilon-start must be between 0.05 and 1.0")
 
+    if args.n_step < 1:
+        parser.error("--n-step must be at least 1")
+    
+    if args.dyna and (not args.compact or args.n_step != 1):
+        parser.error("--dyna requires --compact and --n-step 1")
+
+    if args.dyna_food and not args.dyna:
+        parser.error("--dyna-food requires --dyna")
+
     train(
         args.executable, args.steps, args.output, args.gamma, args.shaping_scale,
         init_weights=args.init_weights,
         epsilon_start=args.epsilon_start,
-        compact=args.compact
+        compact=args.compact,
+        n_step=args.n_step,
+        dyna=args.dyna,
+        dyna_food=args.dyna_food,
+        lookahead=args.lookahead
     )

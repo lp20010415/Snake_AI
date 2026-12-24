@@ -10,6 +10,7 @@
 #include <iostream>
 #include <string>
 #include <array>
+#include <random>
 
 const int cellSize = 20;
 const int windowWidth = 1000;     // 1000 / 20 = 50
@@ -132,13 +133,20 @@ bool hitBody(const Point snake[], int length) {
     return false;
 }
 
-void spawnFood(Point& food, const Point snake[], int length) {
+void spawnFood(Point& food, const Point snake[], int length,
+                std::mt19937* simulationRng = nullptr) {
+    auto randomCell = [simulationRng](int last) {
+        if (simulationRng == nullptr) {
+            return GetRandomValue(0, last);
+        }
+        return std::uniform_int_distribution<int>(0, last)(*simulationRng);
+    };
     bool onSnake;
 
     do {
         onSnake = false;
-        food.x = GetRandomValue(0, windowWidth / cellSize - 1) * cellSize;
-        food.y = GetRandomValue(0, windowHeight / cellSize - 1) * cellSize;
+        food.x = randomCell(boardColumns - 1) * cellSize;
+        food.y = randomCell(boardRows - 1) * cellSize;
 
         for (int i = 0; i < length; i++) {
             if (snake[i].x == food.x && snake[i].y == food.y) {
@@ -166,7 +174,7 @@ void resetGame(GameState& game) {
     game.score = 0;
 }
 
-float stepGame(GameState& game) {
+float stepGame(GameState& game, std::mt19937* simulationRng = nullptr) {
     if (game.gameOver) {
         return 0.0f;
     }
@@ -192,7 +200,7 @@ float stepGame(GameState& game) {
             game.gameOver = true;
             return 10.0f;
         }
-        spawnFood(game.food, game.snake, game.length);
+        spawnFood(game.food, game.snake, game.length, simulationRng);
         return 10.0f;
     }
     return -0.01f;
@@ -820,23 +828,87 @@ int runHeadlessTraining(int durationSeconds) {
     return 0;
 }
 
-void sendObservation(const GameState& game, float reward) {
-    Observation observation = makeObservation(game);
 
+bool leadsToDeadEnd(const GameState& game, Action action) {
+    if (game.gameOver || isDanger(game, action)) {
+        return false;
+    }
+
+    GameState next = game;
+    Point oldTail = game.snake[game.length - 1];
+
+    applyAction(next, action);
+    moveSnake(next.snake, next.length, next.dx, next.dy);
+
+    bool ateFood = next.snake[0].x == game.food.x &&
+                   next.snake[0].y == game.food.y;
+
+    if (ateFood) {
+        next.snake[next.length++] = oldTail;
+        if (next.length == boardCells) {
+            return false;  // 填满棋盘，本局获胜。
+        }
+    }
+
+    return isDanger(next, Action::Straight) &&
+           isDanger(next, Action::TurnLeft) &&
+           isDanger(next, Action::TurnRight);
+}
+
+
+
+std::array<float, 5> makeCompactObservation(const GameState& game) {
+    if (game.gameOver) {
+        return {};
+    }
+
+    int foodX = (game.food.x - game.snake[0].x) / cellSize;
+    int foodY = (game.food.y - game.snake[0].y) / cellSize;
+
+    int dx = game.dx / cellSize;
+    int dy = game.dy / cellSize;
+
+    float forward = foodX * dx + foodY * dy;
+    float right = -foodX * dy + foodY * dx;
+
+    const float scale = 49.0f;
+
+    return {
+        forward / scale,
+        right / scale,
+        static_cast<float>(isDanger(game, Action::Straight)),
+        static_cast<float>(isDanger(game, Action::TurnLeft)),
+        static_cast<float>(isDanger(game, Action::TurnRight))
+    };
+}
+
+void sendObservation(const GameState& game, float reward, bool compact = false, bool lookahead = false) {
     std::cout << std::setprecision(9)
               << reward << ' '
-              << (game.gameOver ? 1: 0);
-    
-    for (float value : observation) {
-        std::cout << ' ' << value;
+              << (game.gameOver ? 1 : 0);
+
+    if (compact) {
+        for (float value : makeCompactObservation(game)) {
+            std::cout << ' ' << value;
+        }
+        if (lookahead) {
+            for (Action action : {Action::Straight, Action::TurnLeft, Action::TurnRight}) {
+                std::cout << ' ' << static_cast<int>(leadsToDeadEnd(game, action));
+            }
+        }
+    } else {
+        for (float value : makeObservation(game)) {
+            std::cout << ' ' << value;
+        }
     }
 
     std::cout << '\n' << std::flush;
 }
 
-int runEnviroment() {
+int runEnviroment(bool compact = false, bool lookahead = false) {
     SetTraceLogLevel(LOG_NONE);
     SetRandomSeed(12345);
+    std::mt19937 simulationRng(54321u);
 
     GameState game{};
     bool initialized = false;
@@ -848,7 +920,7 @@ int runEnviroment() {
             resetGame(game);
             initialized = true;
 
-            sendObservation(game, 0.0f);
+            sendObservation(game, 0.0f, compact, lookahead);
         } else if (command == "reset_random") {
             unsigned int seed;
 
@@ -862,7 +934,40 @@ int runEnviroment() {
             spawnFood(game.food, game.snake, game.length);
 
             initialized = true;
-            sendObservation(game, 0.0f);
+            sendObservation(game, 0.0f, compact, lookahead);
+        }else if (command == "peek") {
+            int actionId;
+
+            if (!(std::cin >> actionId)) {
+                return 1;
+            }
+
+            if (!initialized || game.gameOver ||
+                actionId < 0 || actionId > 2) {
+                std::cout << "ERROR invalid peek\n" << std::flush;
+                continue;
+            }
+
+            // 复制当前游戏状态
+            GameState next = game;
+            applyAction(next, static_cast<Action>(actionId));
+            
+            float reward = stepGame(next, &simulationRng);
+            // Point target = {
+            //     next.snake[0].x + next.dx,
+            //     next.snake[0].y + next.dy
+            // };
+
+            // // 吃到食物会生成随机食物，暂时跳过这种模拟
+            // if (target.x == next.food.x &&
+            //     target.y == next.food.y) {
+            //     std::cout << "SKIP\n" << std::flush;
+            //     continue;
+            // }
+
+            // float reward = stepGame(next);
+
+            sendObservation(next, reward, compact, lookahead);
         } else if (command == "step") {
             int actionId;
 
@@ -885,7 +990,7 @@ int runEnviroment() {
             applyAction(game, static_cast<Action>(actionId));
 
             float reward = stepGame(game);
-            sendObservation(game, reward);
+            sendObservation(game, reward, compact, lookahead);
         } else if (command == "quit") {
             return 0;
         } else {
@@ -918,6 +1023,12 @@ int main(int argc, char* argv[]) {
         }
 
         return runHeadlessTraining(seconds);
+    }
+    if (argc >= 2 && std::string(argv[1]) == "--env-compact") {
+        return runEnviroment(true);
+    }
+    if (argc >= 2 && std::string(argv[1]) == "--env-lookahead") {
+        return runEnviroment(true, true);
     }
 
     GameState game{};

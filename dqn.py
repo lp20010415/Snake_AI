@@ -19,7 +19,14 @@ def update_batch(policy_net, target_net, optimizer, batch, gamma=0.95):
     with torch.no_grad():
         next_best_q = target_net(next_observations).max(dim=1).values
         next_best_q = next_best_q.masked_fill(terminated, 0.0)
-        targets = rewards + gamma * next_best_q
+
+        discounts = torch.tensor(
+            [gamma ** t.steps for t in batch],
+            dtype=torch.float32,
+            device=device
+        )
+
+        targets = rewards + discounts * next_best_q
 
     loss = nn.SmoothL1Loss()(chosen_q, targets)
 

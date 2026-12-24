@@ -4,11 +4,21 @@ from pathlib import Path
 class SnakeEnv:
     obvervation_size = 6 * 40 * 50
 
-    def __init__(self, executable):
+    def __init__(self, executable, compact=False, lookahead=False):
         executable = Path(executable).resolve()
 
+        if lookahead:
+            self.obvervation_size = 8
+            mode = "--env-lookahead"
+        elif compact:
+            self.obvervation_size = 5
+            mode = "--env-compact"
+        else:
+            self.obvervation_size = 12000
+            mode = "--env"
+
         self.process =  subprocess.Popen(
-            [str(executable), "--env"],
+            [str(executable), mode],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -26,6 +36,9 @@ class SnakeEnv:
 
         if line.startswith("ERROR"):
             raise RuntimeError(line.strip())
+        
+        if line.strip() == "SKIP":
+            return None
 
         values = line.split()
 
@@ -72,4 +85,10 @@ class SnakeEnv:
                 self.process.wait()
 
         self.process.stdout.close()
+
+    def peek(self, action):
+        if action not in (0, 1, 2):
+            raise ValueError("Invalid action")
+
+        return self._request(f"peek {action}")
         
